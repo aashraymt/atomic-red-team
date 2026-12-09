@@ -1,0 +1,144 @@
+attack_technique: T1027.010
+display_name: "Obfuscated Files or Information: Command Obfuscation"
+atomic_tests:
+- name: Command Prompt Caret and Quote Insertion
+  description: |
+    Runs whoami through cmd.exe with escape characters (^) and paired double quotes inserted into the
+    command name. cmd.exe strips both before resolving the binary, so the command still runs while string
+    matches on "whoami" in the raw command line fail. This mirrors techniques catalogued in DOSfuscation and
+    used by commodity loaders.
+    Upon successful execution, the output of whoami is written twice to the output file.
+    Reference: https://www.mandiant.com/sites/default/files/2021-09/dosfuscation-report.pdf
+  supported_platforms:
+  - windows
+  input_arguments:
+    output_file:
+      description: File the command output is written to
+      type: path
+      default: '%TEMP%\T1027.010_caret.txt'
+  executor:
+    command: |
+      w^h^o^a^m^i > #{output_file}
+      w"h"o"am"i >> #{output_file}
+    cleanup_command: |
+      del /f /q #{output_file} >nul 2>&1
+    name: command_prompt
+- name: Command Prompt Delayed Expansion Variable Concatenation
+  description: |
+    Builds the command "whoami" at runtime from two environment variables using delayed expansion
+    (cmd.exe /V:ON) and launches the child cmd.exe via a substring of %COMSPEC% instead of its literal name.
+    Neither "cmd" nor "whoami" appears in the command line as typed. Detections should look for /V:ON combined
+    with set and !variable! references, or for %COMSPEC% substring syntax.
+    Upon successful execution, the output of whoami is written to the output file.
+    Reference: https://www.mandiant.com/sites/default/files/2021-09/dosfuscation-report.pdf
+  supported_platforms:
+  - windows
+  input_arguments:
+    output_file:
+      description: File the command output is written to
+      type: path
+      default: '%TEMP%\T1027.010_concat.txt'
+  executor:
+    command: |
+      %COMSPEC:~-7,3% /V:ON /c "set p1=who&& set p2=ami&& !p1!!p2! > #{output_file}"
+    cleanup_command: |
+      del /f /q #{output_file} >nul 2>&1
+    name: command_prompt
+- name: PowerShell Reversed String Executed via ComSpec-Derived IEX
+  description: |
+    Stores a PowerShell command as a reversed string, reverses it at runtime, and runs it with Invoke-Expression,
+    where the alias "iex" is itself built from characters of the ComSpec environment variable
+    ($env:ComSpec[4,15,25]). This combines two techniques from Invoke-Obfuscation so that neither the command nor
+    the execution cmdlet appear in clear text. Script block logging (event 4104) records the deobfuscated command.
+    Upon successful execution, the output of whoami is written to $env:TEMP\T1027.010_reverse.txt.
+    Reference: https://github.com/danielbohannon/Invoke-Obfuscation
+  supported_platforms:
+  - windows
+  executor:
+    command: |
+      $rev = 'txt.esrever_010.7201T\PMET:vne$ eliF-tuO | imaohw'
+      $cmd = -join $rev[-1..-($rev.Length)]
+      & ($env:ComSpec[4,15,25] -join '') $cmd
+    cleanup_command: |
+      Remove-Item -Path "$env:TEMP\T1027.010_reverse.txt" -Force -ErrorAction Ignore
+    name: powershell
+- name: PowerShell Tick Marks and String Concatenation
+  description: |
+    Calls Invoke-Expression with backtick (tick) characters inserted into the cmdlet name, and assembles the
+    command from concatenated string fragments. PowerShell ignores ticks before characters that are not escape
+    sequences, so the cmdlet still resolves, but a literal match on "Invoke-Expression" or "whoami" in the
+    command line fails.
+    Upon successful execution, the output of whoami is written to the output file.
+    Reference: https://github.com/danielbohannon/Invoke-Obfuscation
+  supported_platforms:
+  - windows
+  input_arguments:
+    output_file:
+      description: File the command output is written to
+      type: path
+      default: $env:TEMP\T1027.010_tick.txt
+  executor:
+    command: |
+      Invo`ke-Ex`pre`ssi`on ('who' + 'ami' + ' | Out-' + 'File -FilePath ' + "#{output_file}")
+    cleanup_command: |
+      Remove-Item -Path "#{output_file}" -Force -ErrorAction Ignore
+    name: powershell
+- name: Bash Quote, Backslash and IFS Insertion
+  description: |
+    Runs whoami and uname with single quotes, double quotes and backslashes inserted into the command names,
+    and uses ${IFS} in place of a space between a command and its argument. The shell removes the quotes and
+    escapes before execution, so the commands run normally while simple string matches on the command line fail.
+    Upon successful execution, the output of both commands is written to the output file.
+  supported_platforms:
+  - linux
+  - macos
+  input_arguments:
+    output_file:
+      description: File the command output is written to
+      type: path
+      default: /tmp/T1027.010_quotes.txt
+  executor:
+    command: |
+      w'h'o"am"i > #{output_file}
+      u\n\a'm'e${IFS}-a >> #{output_file}
+    cleanup_command: |
+      rm -f #{output_file}
+    name: bash
+- name: Bash ANSI-C Hex Escaped Command Name
+  description: |
+    Encodes the command name as hex escape sequences inside bash ANSI-C quoting ($'\x..'), so the binary name
+    is only decoded by the shell at runtime. The path /etc/passwd is also built from ${PATH:0:1} substrings
+    instead of a literal slash. This pattern appears in Bashfuscator output and in Linux cryptomining droppers.
+    Upon successful execution, the output of whoami and the first line of /etc/passwd are written to the output file.
+    Reference: https://github.com/Bashfuscator/Bashfuscator
+  supported_platforms:
+  - linux
+  - macos
+  input_arguments:
+    output_file:
+      description: File the command output is written to
+      type: path
+      default: /tmp/T1027.010_hex.txt
+  executor:
+    command: |
+      $'\x77\x68\x6f\x61\x6d\x69' > #{output_file}
+      $'\x68\x65\x61\x64' -n 1 ${PATH:0:1}etc${PATH:0:1}passwd >> #{output_file}
+    cleanup_command: |
+      rm -f #{output_file}
+    name: bash
+- name: Bash Reversed String Piped to Rev and Eval
+  description: |
+    Stores a shell command as a reversed string, restores it at runtime with rev, and executes it with eval.
+    The original command never appears on the command line of the parent process. Detections can key on
+    rev output being passed to eval, sh or bash.
+    Upon successful execution, the output of whoami is written to /tmp/T1027.010_reverse.txt.
+  supported_platforms:
+  - linux
+  - macos
+  executor:
+    command: |
+      c=$(echo 'txt.esrever_010.7201T/pmt/ > imaohw' | rev)
+      eval "$c"
+    cleanup_command: |
+      rm -f /tmp/T1027.010_reverse.txt
+    name: bash
