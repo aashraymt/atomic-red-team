@@ -1,0 +1,77 @@
+attack_technique: T1218.014
+display_name: "System Binary Proxy Execution: MMC"
+atomic_tests:
+- name: MMC GrimResource-style .msc script execution
+  description: |
+    Copies a crafted Microsoft Saved Console (.msc) file to a user-writable folder and opens it with mmc.exe. The console file abuses the
+    "GrimResource" technique documented by Elastic Security Labs in June 2024: a StringTable entry points an HTML view at
+    res://apds.dll/redirect.html?target=javascript:..., which runs JScript inside mmc.exe. That script loads an XSL stylesheet with
+    an embedded VBScript block through MSXML transformNode, and the VBScript runs calc.exe through WScript.Shell.
+
+    Upon successful execution, mmc.exe starts hidden and calc.exe (CalculatorApp.exe on Windows 11) is launched as a child of mmc.exe.
+    If calc does not appear, the apds.dll redirect may be blocked on this build of Windows or by endpoint protection; the mmc.exe
+    process creation, the apds.dll access and the INetCache\IE\...\redirect[*] file write are still generated for detection testing.
+
+    The console file is adapted from the public GrimResource proof of concept by Joe Desimone (Elastic):
+    https://www.elastic.co/security-labs/grimresource
+  supported_platforms:
+  - windows
+  input_arguments:
+    msc_file:
+      description: Path to the crafted .msc file shipped with this test.
+      type: path
+      default: PathToAtomicsFolder\T1218.014\src\T1218.014-grimresource.msc
+    msc_drop_path:
+      description: User-writable location the .msc is copied to before it is opened, as a phishing download would be.
+      type: path
+      default: $env:TEMP\T1218.014-grimresource.msc
+  dependency_executor_name: powershell
+  dependencies:
+  - description: |
+      The crafted .msc file must exist on disk at the specified location (#{msc_file})
+    prereq_command: |
+      if (Test-Path "#{msc_file}") {exit 0} else {exit 1}
+    get_prereq_command: |
+      New-Item -Type Directory (Split-Path "#{msc_file}") -ErrorAction Ignore | Out-Null
+      Invoke-WebRequest "https://github.com/redcanaryco/atomic-red-team/raw/master/atomics/T1218.014/src/T1218.014-grimresource.msc" -OutFile "#{msc_file}" -UseBasicParsing
+  executor:
+    command: |
+      Copy-Item "#{msc_file}" "#{msc_drop_path}" -Force
+      Start-Process "$env:windir\System32\mmc.exe" -ArgumentList "`"#{msc_drop_path}`""
+      Start-Sleep -Seconds 5
+    cleanup_command: |
+      Stop-Process -Name CalculatorApp, calc, mmc -Force -ErrorAction Ignore
+      Start-Sleep -Seconds 1
+      Remove-Item "#{msc_drop_path}" -Force -ErrorAction Ignore
+    name: powershell
+
+- name: MMC open .msc console from user-writable folder with a lure name
+  description: |
+    Copies a legitimate built-in console (compmgmt.msc) to a user-writable folder under a document-style lure name and opens it with
+    mmc.exe, the way an adversary would stage a weaponized .msc delivered by email, download or archive. No script runs; this test
+    produces the mmc.exe process creation with an .msc path outside %windir%\System32, which is the main hunting pivot for
+    malicious console files (for example GrimResource, taskpad command tasks or FACADE-style lures).
+
+    Upon successful execution, the Computer Management console opens from the drop location. The cleanup command closes it.
+  supported_platforms:
+  - windows
+  input_arguments:
+    source_msc:
+      description: Built-in console file to copy.
+      type: path
+      default: $env:windir\System32\compmgmt.msc
+    msc_drop_path:
+      description: User-writable location and lure file name for the copied console.
+      type: path
+      default: $env:USERPROFILE\Downloads\Invoice_Q4.pdf.msc
+  executor:
+    command: |
+      New-Item -Type Directory (Split-Path "#{msc_drop_path}") -ErrorAction Ignore | Out-Null
+      Copy-Item "#{source_msc}" "#{msc_drop_path}" -Force
+      Start-Process "$env:windir\System32\mmc.exe" -ArgumentList "`"#{msc_drop_path}`""
+      Start-Sleep -Seconds 5
+    cleanup_command: |
+      Stop-Process -Name mmc -Force -ErrorAction Ignore
+      Start-Sleep -Seconds 1
+      Remove-Item "#{msc_drop_path}" -Force -ErrorAction Ignore
+    name: powershell
