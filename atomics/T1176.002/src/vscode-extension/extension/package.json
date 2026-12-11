@@ -1,0 +1,15 @@
+{
+  "name": "art-t1176-002",
+  "displayName": "Atomic Red Team T1176.002",
+  "description": "Benign Atomic Red Team test extension. On startup it writes a marker file to the temp directory.",
+  "publisher": "atomicredteam",
+  "version": "1.0.0",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.60.0"
+  },
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./extension.js"
+}

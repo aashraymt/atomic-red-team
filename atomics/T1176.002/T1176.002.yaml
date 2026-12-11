@@ -1,0 +1,273 @@
+attack_technique: T1176.002
+display_name: "Software Extensions: IDE Extensions"
+atomic_tests:
+  - name: VS Code - Sideload Unpacked Extension Into User Extensions Folder (Linux/macOS)
+    description: |
+      Sideloads a benign Visual Studio Code extension by copying an unpacked extension straight into the user's
+      extensions folder (~/.vscode/extensions), bypassing the Marketplace and the `code` CLI. If an extensions.json
+      registry already exists in that folder, the extension is also registered there so VS Code loads it at the
+      next launch even if the editor is not running right now. A running VS Code instance also picks up new folders
+      in this directory on its own and registers them as installed "from another source".
+
+      The extension uses the `onStartupFinished` activation event, so it runs every time VS Code starts. Its only
+      action is to write the marker file T1176.002-vscode-extension.txt to the temp directory, which can be used to
+      confirm that the persistence fired. VS Code does not need to be installed for the file drop to be detected.
+
+      Detection opportunities: new directories or package.json files written under ~/.vscode/extensions by a
+      process other than VS Code, and writes to ~/.vscode/extensions/extensions.json by a process other than VS Code.
+
+      References:
+      https://attack.mitre.org/techniques/T1176/002/
+      https://code.visualstudio.com/docs/configure/extensions/extension-marketplace
+    supported_platforms:
+      - linux
+      - macos
+    input_arguments:
+      extension_source:
+        description: Folder that contains the unpacked test extension (package.json and extension.js)
+        type: path
+        default: PathToAtomicsFolder/T1176.002/src/vscode-extension/extension
+      extensions_dir:
+        description: VS Code user extensions folder
+        type: path
+        default: $HOME/.vscode/extensions
+    dependency_executor_name: sh
+    dependencies:
+      - description: |
+          The test extension source files must exist
+        prereq_command: |
+          if [ -f "#{extension_source}/package.json" ] && [ -f "#{extension_source}/extension.js" ]; then exit 0; else exit 1; fi
+        get_prereq_command: |
+          echo "Download the T1176.002 src folder from the Atomic Red Team repository into PathToAtomicsFolder/T1176.002/src"
+    executor:
+      name: sh
+      elevation_required: false
+      command: |
+        ext_dir="#{extensions_dir}/atomicredteam.art-t1176-002-1.0.0"
+        mkdir -p "$ext_dir"
+        cp "#{extension_source}/package.json" "#{extension_source}/extension.js" "$ext_dir/"
+        if [ -f "#{extensions_dir}/extensions.json" ] && command -v python3 >/dev/null 2>&1; then
+          python3 - "#{extensions_dir}/extensions.json" "$ext_dir" <<'PYEOF'
+        import json, os, sys
+        registry, ext_dir = sys.argv[1], sys.argv[2]
+        with open(registry) as f:
+            entries = json.load(f)
+        entries = [e for e in entries if e.get("identifier", {}).get("id") != "atomicredteam.art-t1176-002"]
+        entries.append({
+            "identifier": {"id": "atomicredteam.art-t1176-002"},
+            "version": "1.0.0",
+            "location": {"$mid": 1, "path": ext_dir, "scheme": "file"},
+            "relativeLocation": os.path.basename(ext_dir),
+        })
+        with open(registry, "w") as f:
+            json.dump(entries, f)
+        PYEOF
+        fi
+        echo "Sideloaded VS Code extension to $ext_dir"
+      cleanup_command: |
+        rm -rf "#{extensions_dir}/atomicredteam.art-t1176-002-1.0.0"
+        if [ -f "#{extensions_dir}/extensions.json" ] && command -v python3 >/dev/null 2>&1; then
+          python3 - "#{extensions_dir}/extensions.json" <<'PYEOF'
+        import json, sys
+        registry = sys.argv[1]
+        with open(registry) as f:
+            entries = json.load(f)
+        entries = [e for e in entries if e.get("identifier", {}).get("id") != "atomicredteam.art-t1176-002"]
+        with open(registry, "w") as f:
+            json.dump(entries, f)
+        PYEOF
+        fi
+        rm -f "${TMPDIR:-/tmp}/T1176.002-vscode-extension.txt" /tmp/T1176.002-vscode-extension.txt
+
+  - name: VS Code - Sideload Unpacked Extension Into User Extensions Folder (Windows)
+    description: |
+      Sideloads a benign Visual Studio Code extension by copying an unpacked extension straight into the user's
+      extensions folder (%USERPROFILE%\.vscode\extensions), bypassing the Marketplace and the `code` CLI. If an
+      extensions.json registry already exists in that folder, the extension is also registered there so VS Code loads
+      it at the next launch even if the editor is not running right now. A running VS Code instance also picks up new
+      folders in this directory on its own and registers them as installed "from another source".
+
+      The extension uses the `onStartupFinished` activation event, so it runs every time VS Code starts. Its only
+      action is to write the marker file %TEMP%\T1176.002-vscode-extension.txt, which can be used to confirm that the
+      persistence fired. VS Code does not need to be installed for the file drop to be detected.
+
+      Detection opportunities: new directories or package.json files written under %USERPROFILE%\.vscode\extensions
+      by a process other than Code.exe, and writes to extensions.json in that folder by a process other than Code.exe.
+
+      References:
+      https://attack.mitre.org/techniques/T1176/002/
+      https://code.visualstudio.com/docs/configure/extensions/extension-marketplace
+    supported_platforms:
+      - windows
+    input_arguments:
+      extension_source:
+        description: Folder that contains the unpacked test extension (package.json and extension.js)
+        type: path
+        default: PathToAtomicsFolder\T1176.002\src\vscode-extension\extension
+      extensions_dir:
+        description: VS Code user extensions folder
+        type: path
+        default: $env:USERPROFILE\.vscode\extensions
+    dependency_executor_name: powershell
+    dependencies:
+      - description: |
+          The test extension source files must exist
+        prereq_command: |
+          if ((Test-Path "#{extension_source}\package.json") -and (Test-Path "#{extension_source}\extension.js")) { exit 0 } else { exit 1 }
+        get_prereq_command: |
+          Write-Host "Download the T1176.002 src folder from the Atomic Red Team repository into PathToAtomicsFolder\T1176.002\src"
+    executor:
+      name: powershell
+      elevation_required: false
+      command: |
+        $extDir = Join-Path "#{extensions_dir}" "atomicredteam.art-t1176-002-1.0.0"
+        New-Item -ItemType Directory -Path $extDir -Force | Out-Null
+        Copy-Item -Path "#{extension_source}\package.json", "#{extension_source}\extension.js" -Destination $extDir -Force
+        $registry = Join-Path "#{extensions_dir}" "extensions.json"
+        if (Test-Path $registry) {
+          $entries = @(Get-Content -Raw $registry | ConvertFrom-Json) | Where-Object { $_.identifier.id -ne "atomicredteam.art-t1176-002" }
+          $uriPath = "/" + ((Resolve-Path $extDir).Path -replace "\\", "/")
+          $entries = @($entries) + [pscustomobject]@{
+            identifier = [pscustomobject]@{ id = "atomicredteam.art-t1176-002" }
+            version = "1.0.0"
+            location = [pscustomobject]@{ '$mid' = 1; path = $uriPath; scheme = "file" }
+            relativeLocation = "atomicredteam.art-t1176-002-1.0.0"
+          }
+          ConvertTo-Json -InputObject @($entries) -Depth 10 -Compress | Set-Content -Path $registry -Encoding ASCII
+        }
+        Write-Host "Sideloaded VS Code extension to $extDir"
+      cleanup_command: |
+        Remove-Item -Path (Join-Path "#{extensions_dir}" "atomicredteam.art-t1176-002-1.0.0") -Recurse -Force -ErrorAction Ignore
+        $registry = Join-Path "#{extensions_dir}" "extensions.json"
+        if (Test-Path $registry) {
+          $entries = @(Get-Content -Raw $registry | ConvertFrom-Json) | Where-Object { $_.identifier.id -ne "atomicredteam.art-t1176-002" }
+          ConvertTo-Json -InputObject @($entries) -Depth 10 -Compress | Set-Content -Path $registry -Encoding ASCII
+        }
+        Remove-Item -Path "$env:TEMP\T1176.002-vscode-extension.txt" -Force -ErrorAction Ignore
+
+  - name: VS Code - Install Extension From Local VSIX With code CLI (Linux/macOS)
+    description: |
+      Packages the benign test extension into a VSIX file and installs it with `code --install-extension`, the same
+      way an adversary (or a malicious script or package) can install an extension that never went through the
+      Visual Studio Marketplace. The extension uses the `onStartupFinished` activation event, so it runs every time
+      VS Code starts and writes the marker file T1176.002-vscode-extension.txt to the temp directory.
+
+      Detection opportunities: the `code` process (Electron/Node) started with `--install-extension` and a path to a
+      local .vsix file, a .vsix file written to disk shortly before, and a new folder under ~/.vscode/extensions whose
+      extensions.json entry has "source": "vsix".
+
+      References:
+      https://attack.mitre.org/techniques/T1176/002/
+      https://code.visualstudio.com/docs/configure/command-line
+    supported_platforms:
+      - linux
+      - macos
+    input_arguments:
+      package_source:
+        description: Folder that contains the VSIX layout ([Content_Types].xml, extension.vsixmanifest, extension/)
+        type: path
+        default: PathToAtomicsFolder/T1176.002/src/vscode-extension
+      vsix_path:
+        description: Where the VSIX package is written before it is installed
+        type: path
+        default: /tmp/art-t1176-002-1.0.0.vsix
+      code_cli:
+        description: VS Code command line launcher
+        type: string
+        default: code
+    dependency_executor_name: sh
+    dependencies:
+      - description: |
+          The VS Code command line launcher must be on the PATH
+        prereq_command: |
+          if command -v #{code_cli} >/dev/null 2>&1; then exit 0; else exit 1; fi
+        get_prereq_command: |
+          echo "Install Visual Studio Code (https://code.visualstudio.com/) and add the 'code' command to the PATH"
+      - description: |
+          Python 3 is required to build the VSIX (zip) package
+        prereq_command: |
+          if command -v python3 >/dev/null 2>&1; then exit 0; else exit 1; fi
+        get_prereq_command: |
+          echo "Install Python 3 to build the VSIX package"
+      - description: |
+          The test extension source files must exist
+        prereq_command: |
+          if [ -f "#{package_source}/extension.vsixmanifest" ] && [ -f "#{package_source}/extension/package.json" ]; then exit 0; else exit 1; fi
+        get_prereq_command: |
+          echo "Download the T1176.002 src folder from the Atomic Red Team repository into PathToAtomicsFolder/T1176.002/src"
+    executor:
+      name: sh
+      elevation_required: false
+      command: |
+        rm -f "#{vsix_path}"
+        cd "#{package_source}" && python3 -m zipfile -c "#{vsix_path}" "[Content_Types].xml" extension.vsixmanifest extension
+        #{code_cli} --install-extension "#{vsix_path}" --force
+      cleanup_command: |
+        #{code_cli} --uninstall-extension atomicredteam.art-t1176-002 >/dev/null 2>&1 || true
+        rm -f "#{vsix_path}" "${TMPDIR:-/tmp}/T1176.002-vscode-extension.txt" /tmp/T1176.002-vscode-extension.txt
+
+  - name: VS Code - Install Extension From Local VSIX With code CLI (Windows)
+    description: |
+      Packages the benign test extension into a VSIX file and installs it with `code --install-extension`, the same
+      way an adversary (or a malicious script or package) can install an extension that never went through the
+      Visual Studio Marketplace. The extension uses the `onStartupFinished` activation event, so it runs every time
+      VS Code starts and writes the marker file %TEMP%\T1176.002-vscode-extension.txt.
+
+      Detection opportunities: Code.exe or code.cmd started with `--install-extension` and a path to a local .vsix
+      file, a .vsix file written to disk shortly before, and a new folder under %USERPROFILE%\.vscode\extensions whose
+      extensions.json entry has "source": "vsix".
+
+      References:
+      https://attack.mitre.org/techniques/T1176/002/
+      https://code.visualstudio.com/docs/configure/command-line
+    supported_platforms:
+      - windows
+    input_arguments:
+      package_source:
+        description: Folder that contains the VSIX layout ([Content_Types].xml, extension.vsixmanifest, extension\)
+        type: path
+        default: PathToAtomicsFolder\T1176.002\src\vscode-extension
+      vsix_path:
+        description: Where the VSIX package is written before it is installed
+        type: path
+        default: $env:TEMP\art-t1176-002-1.0.0.vsix
+      code_cli:
+        description: VS Code command line launcher
+        type: string
+        default: code
+    dependency_executor_name: powershell
+    dependencies:
+      - description: |
+          The VS Code command line launcher must be on the PATH
+        prereq_command: |
+          if (Get-Command "#{code_cli}" -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }
+        get_prereq_command: |
+          Write-Host "Install Visual Studio Code (https://code.visualstudio.com/) and make sure 'code' is on the PATH"
+      - description: |
+          The test extension source files must exist
+        prereq_command: |
+          if ((Test-Path -LiteralPath "#{package_source}\extension.vsixmanifest") -and (Test-Path -LiteralPath "#{package_source}\extension\package.json")) { exit 0 } else { exit 1 }
+        get_prereq_command: |
+          Write-Host "Download the T1176.002 src folder from the Atomic Red Team repository into PathToAtomicsFolder\T1176.002\src"
+    executor:
+      name: powershell
+      elevation_required: false
+      command: |
+        Add-Type -AssemblyName System.IO.Compression
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $source = (Resolve-Path -LiteralPath "#{package_source}").Path
+        Remove-Item -LiteralPath "#{vsix_path}" -Force -ErrorAction Ignore
+        $zip = [System.IO.Compression.ZipFile]::Open("#{vsix_path}", [System.IO.Compression.ZipArchiveMode]::Create)
+        try {
+          Get-ChildItem -LiteralPath $source -Recurse -File | ForEach-Object {
+            $entryName = $_.FullName.Substring($source.Length).TrimStart('\') -replace '\\', '/'
+            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $_.FullName, $entryName) | Out-Null
+          }
+        } finally {
+          $zip.Dispose()
+        }
+        & "#{code_cli}" --install-extension "#{vsix_path}" --force
+      cleanup_command: |
+        & "#{code_cli}" --uninstall-extension atomicredteam.art-t1176-002 2>&1 | Out-Null
+        Remove-Item -LiteralPath "#{vsix_path}" -Force -ErrorAction Ignore
+        Remove-Item -Path "$env:TEMP\T1176.002-vscode-extension.txt" -Force -ErrorAction Ignore
